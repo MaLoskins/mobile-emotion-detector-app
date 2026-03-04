@@ -1,0 +1,36 @@
+# File: pubspec.yaml
+name: emotion_scanner
+description: Real-time on-device facial emotion scanner — runs entirely offline.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Camera live stream
+  camera: ^0.10.5+9
+
+  # On-device face detection (no cloud call)
+  google_mlkit_face_detection: ^0.11.0
+
+  # On-device TFLite inference
+  # CHANGED: 0.10.4 → ^0.12.0
+  #   0.10.4 uses UnmodifiableUint8ListView in tensor.dart which is broken
+  #   with the current Dart SDK (3.x). 0.12.x fixes this and keeps the
+  #   same public Interpreter API we rely on.
+  tflite_flutter: ^0.12.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/models/emotion.tflite
+    - assets/models/labels.txt
