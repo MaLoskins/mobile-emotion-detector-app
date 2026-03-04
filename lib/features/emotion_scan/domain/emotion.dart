@@ -1,19 +1,21 @@
 // File: lib/features/emotion_scan/domain/emotion.dart
+//
+// Emotion classes for Dafisns/human-emotion-recognition model.
+// Order (and display names) match assets/models/labels.txt:
+//   0 = angry, 1 = fear, 2 = happy, 3 = sad, 4 = surprise
 
-/// The set of emotions the model can recognise.
-/// Keep this in sync with assets/models/labels.txt (same order).
 enum Emotion {
+  angry,
+  fear,
   happy,
-  neutral,
   sad,
-  surprised,
-  angry;
+  surprise;
 
   String get displayName => switch (this) {
-        Emotion.happy     => 'Happy 😄',
-        Emotion.neutral   => 'Neutral 😐',
-        Emotion.sad       => 'Sad 😢',
-        Emotion.surprised => 'Surprised 😮',
-        Emotion.angry     => 'Angry 😠',
+        Emotion.angry    => 'Angry 😠',
+        Emotion.fear     => 'Fear 😨',
+        Emotion.happy    => 'Happy 😄',
+        Emotion.sad      => 'Sad 😢',
+        Emotion.surprise => 'Surprised 😮',
       };
 }

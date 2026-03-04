@@ -1,5 +1,5 @@
-happy
-neutral
-sad
-surprised
 angry
+fear
+happy
+sad
+surprise

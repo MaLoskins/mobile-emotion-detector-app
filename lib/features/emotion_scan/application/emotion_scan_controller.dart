@@ -14,9 +14,6 @@ import '../infrastructure/processing/frame_processor.dart';
 import 'emotion_scan_state.dart';
 
 /// Central [ChangeNotifier] that owns the entire pipeline.
-///
-/// The screen creates one instance, calls [initialize()], then reacts to
-/// [notifyListeners()] to rebuild the UI.
 class EmotionScanController extends ChangeNotifier {
   EmotionScanController() : _log = const AppLogger('EmotionScanController') {
     _smoother = EmaSmoother(
@@ -32,25 +29,20 @@ class EmotionScanController extends ChangeNotifier {
 
   final AppLogger _log;
 
-  // ── Services ──────────────────────────────────────────────────────────────
   final CameraService       _cameraService = CameraService();
   final FaceDetectorService _faceDetector  = FaceDetectorService();
   final EmotionModelService _modelService  = EmotionModelService();
   late  EmaSmoother         _smoother;
   late  FrameProcessor      _processor;
 
-  // ── State ─────────────────────────────────────────────────────────────────
   EmotionScanState _state = const EmotionScanState();
   EmotionScanState get state => _state;
 
-  /// Expose controller for the CameraPreview widget.
   CameraController? get cameraController => _cameraService.controller;
 
-  // ── FPS measurement ──────────────────────────────────────────────────────
-  int      _inferCount    = 0;
+  int      _inferCount     = 0;
   DateTime _fpsWindowStart = DateTime.now();
 
-  // ── Emotion hold-time anti-flicker ────────────────────────────────────────
   Emotion? _displayedEmotion;
   DateTime _lastEmotionSwitch = DateTime.now();
 
@@ -76,7 +68,6 @@ class EmotionScanController extends ChangeNotifier {
 
   Future<void> start() async {
     if (!_state.isReady || _state.isRunning) return;
-
     final result = await _cameraService.startStream(_onFrame);
     if (result.isErr) {
       _emit(_state.copyWith(errorMessage: result.errMessage));
@@ -92,8 +83,7 @@ class EmotionScanController extends ChangeNotifier {
     _log.d('Pipeline stopped');
   }
 
-  void toggleDebugPanel() =>
-      _emit(_state.copyWith(showDebugPanel: !_state.showDebugPanel));
+  void toggleDebugPanel()  => _emit(_state.copyWith(showDebugPanel: !_state.showDebugPanel));
 
   void toggleSmoothing() {
     final enabled = !_state.isSmoothingEnabled;
@@ -108,17 +98,11 @@ class EmotionScanController extends ChangeNotifier {
 
   // ── Camera stream callback ────────────────────────────────────────────────
 
-  /// Called on the camera plugin thread for every incoming frame (~30 fps).
-  /// We hand it off asynchronously; heavy work stays off the UI thread.
-  void _onFrame(CameraFrame frame) {
-    _processFrameAsync(frame);
-  }
+  void _onFrame(CameraFrame frame) => _processFrameAsync(frame);
 
   Future<void> _processFrameAsync(CameraFrame frame) async {
-    final result =
-        await _processor.process(frame, _state.isSmoothingEnabled);
+    final result = await _processor.process(frame, _state.isSmoothingEnabled);
 
-    // Throttled / busy — just record the flag.
     if (result.wasThrottled) {
       if (!_state.isThrottling) _emit(_state.copyWith(isThrottling: true));
       return;
@@ -130,7 +114,6 @@ class EmotionScanController extends ChangeNotifier {
 
   void _applyResult(FrameProcessorResult result) {
     if (result.probabilities.isEmpty) {
-      // No face or inference error.
       _emit(_state.copyWith(
         faceResult:       result.faceResult,
         faceDetectionMs:  result.faceDetectionMs,
@@ -144,9 +127,8 @@ class EmotionScanController extends ChangeNotifier {
     final labels = _modelService.labels;
     if (labels.isEmpty) return;
 
-    // Find the top-probability class.
-    final probs  = result.probabilities;
-    int topIdx   = 0;
+    final probs = result.probabilities;
+    int topIdx  = 0;
     for (int i = 1; i < probs.length; i++) {
       if (probs[i] > probs[topIdx]) topIdx = i;
     }
@@ -154,29 +136,24 @@ class EmotionScanController extends ChangeNotifier {
     final topEmotion = _labelToEmotion(labels[topIdx]);
     final confidence = probs[topIdx];
 
-    // ── Emotion hold-time ─────────────────────────────────────────────────
-    // Prevent the label from switching unless the new emotion has been
-    // dominant for at least [AppConstants.emotionHoldMs] ms.
-    final now      = DateTime.now();
-    final holdMs   = now.difference(_lastEmotionSwitch).inMilliseconds;
-    final canSwitch = holdMs >= AppConstants.emotionHoldMs;
+    final now     = DateTime.now();
+    final canSwitch =
+        now.difference(_lastEmotionSwitch).inMilliseconds >= AppConstants.emotionHoldMs;
 
     if (_displayedEmotion == null) {
       _displayedEmotion = topEmotion;
     } else if (topEmotion != _displayedEmotion && canSwitch) {
-      _displayedEmotion   = topEmotion;
-      _lastEmotionSwitch  = now;
+      _displayedEmotion  = topEmotion;
+      _lastEmotionSwitch = now;
     }
 
-    final prediction = EmotionPrediction(
-      emotion:       _displayedEmotion!,
-      confidence:    confidence,
-      probabilities: probs,
-      labels:        labels,
-    );
-
     _emit(_state.copyWith(
-      prediction:       prediction,
+      prediction: EmotionPrediction(
+        emotion:       _displayedEmotion!,
+        confidence:    confidence,
+        probabilities: probs,
+        labels:        labels,
+      ),
       faceResult:       result.faceResult,
       faceDetectionMs:  result.faceDetectionMs,
       classificationMs: result.classificationMs,
@@ -189,19 +166,23 @@ class EmotionScanController extends ChangeNotifier {
     final now     = DateTime.now();
     final elapsed = now.difference(_fpsWindowStart).inMilliseconds;
     if (elapsed >= 1000) {
-      final fps    = _inferCount * 1000.0 / elapsed;
-      _inferCount  = 0;
+      final fps   = _inferCount * 1000.0 / elapsed;
+      _inferCount = 0;
       _fpsWindowStart = now;
       _emit(_state.copyWith(inferenceFps: fps));
     }
   }
 
+  // ── Label → Emotion mapping ───────────────────────────────────────────────
+  // Must match assets/models/labels.txt:
+  //   0 = angry  1 = fear  2 = happy  3 = sad  4 = surprise
   Emotion _labelToEmotion(String label) => switch (label.toLowerCase().trim()) {
-    'happy'                     => Emotion.happy,
-    'sad'                       => Emotion.sad,
-    'angry'                     => Emotion.angry,
-    'surprised' || 'surprise'   => Emotion.surprised,
-    _                           => Emotion.neutral,
+    'angry'                      => Emotion.angry,
+    'fear'                       => Emotion.fear,
+    'happy'                      => Emotion.happy,
+    'sad'                        => Emotion.sad,
+    'surprise' || 'surprised'    => Emotion.surprise,
+    _                            => Emotion.happy,
   };
 
   void _emit(EmotionScanState next) {
@@ -209,11 +190,9 @@ class EmotionScanController extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ── Dispose ───────────────────────────────────────────────────────────────
-
   @override
   void dispose() {
-    _doDispose(); // schedule async cleanup without awaiting
+    _doDispose();
     super.dispose();
   }
 
@@ -221,6 +200,6 @@ class EmotionScanController extends ChangeNotifier {
     await _cameraService.dispose();
     await _faceDetector.dispose();
     _modelService.dispose();
-    _log.d('EmotionScanController fully disposed');
+    _log.d('EmotionScanController disposed');
   }
 }

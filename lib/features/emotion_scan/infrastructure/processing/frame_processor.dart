@@ -1,4 +1,21 @@
 // File: lib/features/emotion_scan/infrastructure/processing/frame_processor.dart
+//
+// KEY FIX in this revision
+// ────────────────────────
+// The "Image buffer dropped by GC" logcat warning occurs because a
+// CameraImage is backed by native Android ImageReader buffers. Once a frame
+// arrives in the stream callback, Android's ImageReader holds it open until
+// the Dart GC finalises the CameraImage wrapper — which can be 100s of ms
+// later. Meanwhile the ImageReader pool fills up and drops new frames.
+//
+// Fix: extract every byte array we need from the CameraImage IMMEDIATELY
+// at the START of the pipeline (before any awaits). We copy the raw bytes
+// into plain Dart Uint8Lists, which lets the native buffer be reclaimed as
+// soon as the CameraImage goes out of scope — without waiting for GC.
+//
+// This is exactly what the "copy early, release early" pattern means in
+// camera streaming contexts.
+
 import 'dart:typed_data';
 import '../../../../core/logger.dart';
 import '../../../../core/result.dart';
@@ -7,6 +24,7 @@ import '../../../../core/utils/rate_limiter.dart';
 import '../../../../core/utils/stopwatch_utils.dart';
 import '../../../../core/constants.dart';
 import '../camera/camera_frame.dart';
+import '../camera/camera_frame_bytes.dart';
 import '../vision/face_detector_service.dart';
 import '../vision/face_detection_result.dart';
 import '../ml/emotion_model_service.dart';
@@ -24,7 +42,7 @@ class FrameProcessorResult {
   });
 
   final FaceDetectionResult? faceResult;
-  final List<double>         probabilities; // smoothed, length = numClasses
+  final List<double>         probabilities;
   final double               faceDetectionMs;
   final double               classificationMs;
   final bool                 wasThrottled;
@@ -38,14 +56,6 @@ class FrameProcessorResult {
   );
 }
 
-/// Orchestrates the full frame → face detection → crop → inference pipeline.
-///
-/// Concurrency contract
-/// ────────────────────
-/// The [_busy] flag prevents a new frame from entering the pipeline while
-/// a previous one is still in-flight across `await` suspension points.
-/// Excess frames are dropped immediately — we always want the *latest*
-/// result, never a stale backlog.
 class FrameProcessor {
   FrameProcessor({
     required FaceDetectorService  faceDetector,
@@ -65,8 +75,6 @@ class FrameProcessor {
 
   bool _busy = false;
 
-  // ── Public ────────────────────────────────────────────────────────────────
-
   Future<FrameProcessorResult> process(
       CameraFrame frame, bool smoothingEnabled) async {
     if (!_rateLimiter.tryAcquire() || _busy) {
@@ -80,14 +88,24 @@ class FrameProcessor {
     }
   }
 
-  // ── Pipeline ─────────────────────────────────────────────────────────────
-
   Future<FrameProcessorResult> _runPipeline(
       CameraFrame frame, bool smoothingEnabled) async {
 
+    // ── CRITICAL: copy all bytes out of the CameraImage BEFORE any await ──
+    //
+    // CameraImage.planes[i].bytes are views into native ImageReader buffers.
+    // If we pass the CameraFrame across an await boundary, the Dart GC has
+    // no way to know the native buffer is still needed, and Android may
+    // reclaim it (causing the "Image buffer dropped" logcat message and
+    // potential data corruption).
+    //
+    // By copying into plain Dart Uint8Lists here (synchronously, before any
+    // await), the native buffer can be freed as soon as this scope exits.
+    final CameraFrameBytes frameBytes = CameraFrameBytes.copyFrom(frame);
+
     // ── Stage 1: Face detection ──────────────────────────────────────────
     final fdTimer  = Timing();
-    final fdResult = await _faceDetector.detect(frame);
+    final fdResult = await _faceDetector.detectFromBytes(frameBytes);
     final faceMs   = fdTimer.stop();
 
     if (fdResult.isErr) {
@@ -101,9 +119,6 @@ class FrameProcessor {
       );
     }
 
-    // FIX: use .unwrap instead of explicit (fdResult as Ok<...>).value cast.
-    // The `unwrap` getter is now defined directly on the sealed class, so
-    // the type is always inferred correctly (no more List<dynamic> leakage).
     final FaceDetectionResult? face = fdResult.unwrap;
 
     if (face == null) {
@@ -117,10 +132,11 @@ class FrameProcessor {
       );
     }
 
-    // ── Stage 2: Image conversion ────────────────────────────────────────
+    // ── Stage 2: Image conversion (bytes already copied — safe) ──────────
+    final clsTimer = Timing();
     late Uint8List rgbBytes;
     try {
-      rgbBytes = ImageConverter.toRgb(frame.image);
+      rgbBytes = ImageConverter.toRgbFromBytes(frameBytes);
     } catch (e) {
       _log.w('Image conversion failed: $e');
       return FrameProcessorResult(
@@ -133,11 +149,10 @@ class FrameProcessor {
     }
 
     // ── Stage 3: Crop + resize + normalise ──────────────────────────────
-    final clsTimer = Timing();
     final Float32List tensor = FaceCropper.cropAndResize(
       rgbBytes,
-      frame.image.width,
-      frame.image.height,
+      frameBytes.width,
+      frameBytes.height,
       face,
     );
 
@@ -156,13 +171,9 @@ class FrameProcessor {
       );
     }
 
-    // FIX: .unwrap is now typed correctly as List<double> — no more
-    // List<dynamic> assignment error.
     final List<double> rawProbs = inferResult.unwrap;
 
     // ── Stage 5: EMA smoothing ────────────────────────────────────────────
-    // _smoother.update() returns List<double> (unmodifiable).
-    // rawProbs is already List<double>, so no cast or wrapper needed.
     final List<double> smoothed = smoothingEnabled
         ? _smoother.update(rawProbs)
         : List<double>.unmodifiable(rawProbs);

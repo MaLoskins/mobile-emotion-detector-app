@@ -1,69 +1,52 @@
 // File: lib/features/emotion_scan/infrastructure/processing/image_converter.dart
+//
+// Updated to accept CameraFrameBytes (pre-copied plane data) instead of
+// the raw CameraImage. The conversion logic is identical; only the input
+// type changed so we no longer hold native ImageReader buffers open.
+
 import 'dart:typed_data';
 import 'package:camera/camera.dart';
+import '../camera/camera_frame_bytes.dart';
 
-/// Converts a raw [CameraImage] to an interleaved RGB [Uint8List].
-///
-/// Supported formats
-/// ─────────────────
-/// • YUV_420_888 (Android) — three planes: Y, U (Cb), V (Cr).
-///   Conversion uses BT.601 full-range coefficients.
-///
-/// • BGRA_8888 (iOS) — single plane; we swap B↔R and drop A.
-///
-/// FIX (camera 0.10.x API change)
-/// ────────────────────────────────
-/// The `camera` package Plane class does NOT expose `pixelStride`.
-/// The equivalent property is `bytesPerPixel` (int? — null means the
-/// platform didn't report it, default to 1 = fully-planar I420).
-///
-///   bytesPerPixel == 1 → I420 (fully planar, separate U and V planes)
-///   bytesPerPixel == 2 → NV12 / NV21 (semi-planar, interleaved UV)
 class ImageConverter {
   const ImageConverter._();
 
-  /// Convert [image] to a flat, row-major RGB [Uint8List].
+  /// Convert pre-copied [CameraFrameBytes] to flat row-major RGB.
   /// Length = width × height × 3.
-  static Uint8List toRgb(CameraImage image) {
-    return switch (image.format.group) {
-      ImageFormatGroup.yuv420   => _yuv420ToRgb(image),
-      ImageFormatGroup.bgra8888 => _bgra8888ToRgb(image),
+  static Uint8List toRgbFromBytes(CameraFrameBytes frame) {
+    return switch (frame.formatGroup) {
+      ImageFormatGroup.yuv420   => _yuv420ToRgb(frame),
+      ImageFormatGroup.bgra8888 => _bgra8888ToRgb(frame),
       _ => throw UnsupportedError(
-              'ImageConverter: unsupported format ${image.format.group}'),
+              'ImageConverter: unsupported format ${frame.formatGroup}'),
     };
   }
 
-  // ── YUV420 → RGB ─────────────────────────────────────────────────────────
-  static Uint8List _yuv420ToRgb(CameraImage img) {
-    final int width  = img.width;
-    final int height = img.height;
+  // ── YUV420 → RGB ──────────────────────────────────────────────────────────
+  static Uint8List _yuv420ToRgb(CameraFrameBytes frame) {
+    final int w = frame.width;
+    final int h = frame.height;
 
-    final Uint8List yBuf = img.planes[0].bytes;
-    final Uint8List uBuf = img.planes[1].bytes; // Cb (U)
-    final Uint8List vBuf = img.planes[2].bytes; // Cr (V)
+    final Uint8List yBuf = frame.planes[0].bytes;
+    final Uint8List uBuf = frame.planes[1].bytes;
+    final Uint8List vBuf = frame.planes[2].bytes;
 
-    final int yRowStride  = img.planes[0].bytesPerRow;
-    final int uvRowStride = img.planes[1].bytesPerRow;
+    final int yRowStride  = frame.planes[0].bytesPerRow;
+    final int uvRowStride = frame.planes[1].bytesPerRow;
+    final int uvPixStride = frame.planes[1].bytesPerPixel; // 1=I420, 2=NV12/21
 
-    // FIX: camera 0.10.x uses bytesPerPixel, not pixelStride.
-    //      Null means the platform didn't report it → assume 1 (planar I420).
-    //      Value 2 means semi-planar NV12/NV21 (interleaved UV pairs).
-    final int uvPixStride = img.planes[1].bytesPerPixel ?? 1;
-
-    final Uint8List out = Uint8List(width * height * 3);
+    final Uint8List out = Uint8List(w * h * 3);
     int outIdx = 0;
 
-    for (int row = 0; row < height; row++) {
-      for (int col = 0; col < width; col++) {
+    for (int row = 0; row < h; row++) {
+      for (int col = 0; col < w; col++) {
         final int y = yBuf[row * yRowStride + col] & 0xFF;
 
-        // UV sub-sampled 2×2; step through chroma plane using uvPixStride.
-        final int uvIdx =
-            (row >> 1) * uvRowStride + (col >> 1) * uvPixStride;
-        final int u = (uBuf[uvIdx] & 0xFF) - 128; // Cb
-        final int v = (vBuf[uvIdx] & 0xFF) - 128; // Cr
+        final int uvIdx = (row >> 1) * uvRowStride + (col >> 1) * uvPixStride;
+        final int u = (uBuf[uvIdx] & 0xFF) - 128;
+        final int v = (vBuf[uvIdx] & 0xFF) - 128;
 
-        // BT.601 full-range integer approximation.
+        // BT.601 full-range.
         final int r = (y + 1.370705 * v).round().clamp(0, 255);
         final int g = (y - 0.698001 * v - 0.337633 * u).round().clamp(0, 255);
         final int b = (y + 1.732446 * u).round().clamp(0, 255);
@@ -77,23 +60,21 @@ class ImageConverter {
   }
 
   // ── BGRA8888 → RGB ────────────────────────────────────────────────────────
-  // Memory layout per pixel: [B, G, R, A] at offsets +0, +1, +2, +3.
-  static Uint8List _bgra8888ToRgb(CameraImage img) {
-    final int width      = img.width;
-    final int height     = img.height;
-    final Uint8List bgra = img.planes[0].bytes;
-    final int rowStride  = img.planes[0].bytesPerRow;
+  static Uint8List _bgra8888ToRgb(CameraFrameBytes frame) {
+    final int w         = frame.width;
+    final int h         = frame.height;
+    final Uint8List bgra = frame.planes[0].bytes;
+    final int rowStride  = frame.planes[0].bytesPerRow;
 
-    final Uint8List out = Uint8List(width * height * 3);
+    final Uint8List out = Uint8List(w * h * 3);
     int outIdx = 0;
 
-    for (int row = 0; row < height; row++) {
-      for (int col = 0; col < width; col++) {
+    for (int row = 0; row < h; row++) {
+      for (int col = 0; col < w; col++) {
         final int src = row * rowStride + col * 4;
-        out[outIdx++] = bgra[src + 2]; // R ← BGRA index 2
-        out[outIdx++] = bgra[src + 1]; // G ← BGRA index 1
-        out[outIdx++] = bgra[src + 0]; // B ← BGRA index 0
-        // A at index 3 is discarded.
+        out[outIdx++] = bgra[src + 2]; // R
+        out[outIdx++] = bgra[src + 1]; // G
+        out[outIdx++] = bgra[src + 0]; // B
       }
     }
     return out;

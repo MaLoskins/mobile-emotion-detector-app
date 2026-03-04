@@ -12,15 +12,26 @@ class AppConstants {
 
   // ── Model I/O ─────────────────────────────────────────────────────────
   //
-  // Assumption: model expects float32 input tensor  [1, 224, 224, 3]
-  //             pixels normalised to [0.0, 1.0] (divide raw uint8 by 255).
-  //             model output tensor [1, numClasses] — post-softmax probs.
+  // Model: Dafisns/human-emotion-recognition (MIT licence)
+  //   https://huggingface.co/Dafisns/human-emotion-recognition
   //
-  // To change input size or channel count, update these two constants;
-  // the rest of the pipeline reads them.
-  static const int   modelInputSize = 224;
-  static const int   inputChannels  = 3;   // RGB
-  static const int   numClasses     = 5;   // must match labels.txt line count
+  // Input tensor:  [1, 128, 128, 1]  float32
+  //                GRAYSCALE — single luminance channel, NOT RGB.
+  //                Pixels normalised to [0.0, 1.0] (divide uint8 by 255).
+  //
+  // Output tensor: [1, 5]  float32  (post-softmax probabilities)
+  //                Index → label (must match assets/models/labels.txt):
+  //                  0 = angry
+  //                  1 = fear
+  //                  2 = happy
+  //                  3 = sad
+  //                  4 = surprise
+  //
+  // To switch to a different model, update these four constants; the rest
+  // of the pipeline reads them automatically.
+  static const int modelInputSize = 128;   // height == width
+  static const int inputChannels  = 1;     // 1 = grayscale, 3 = RGB
+  static const int numClasses     = 5;     // must match labels.txt line count
 
   // ── Pipeline throttle ─────────────────────────────────────────────────
   /// Maximum inferences per second fed into the ML pipeline.
@@ -31,6 +42,5 @@ class AppConstants {
   static const double defaultEmaAlpha = 0.30;
 
   /// Minimum time (ms) before the displayed emotion label may change.
-  /// Prevents rapid "flicker" on borderline confidence scores.
   static const int emotionHoldMs = 400;
 }

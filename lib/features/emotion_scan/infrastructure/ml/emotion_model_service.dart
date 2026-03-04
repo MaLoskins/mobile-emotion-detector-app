@@ -10,22 +10,14 @@ import 'model_config.dart';
 
 /// Loads the TFLite emotion model once and runs inference.
 ///
-/// tflite_flutter version notes
-/// ─────────────────────────────
-/// We target tflite_flutter ^0.12.0.
+/// Input tensor shape : [1, 128, 128, 1]  — grayscale float32
+/// Output tensor shape: [1, 5]            — probability distribution
 ///
-/// The .reshape() extension that existed in 0.10.x was unreliable across
-/// Dart SDK upgrades (and is what caused the UnmodifiableUint8ListView
-/// crash in 0.10.4). We instead build the nested-list input tensor
-/// explicitly and keep the output as a flat List<double>.
-/// This works identically in 0.10.x and 0.12.x.
+/// We build the nested input List that tflite_flutter's run() requires
+/// without using .reshape() (which is version-unstable).
 ///
-/// Input buffer note
-/// ─────────────────
-/// We pre-allocate _inputBuffer (Float32List) and copy into it before
-/// each inference to avoid repeated GC pressure. The nested input List
-/// required by interpreter.run() is rebuilt per call (unavoidable with
-/// tflite_flutter's current API), but the Float32List source is reused.
+/// For a grayscale model the innermost List has length 1 (not 3),
+/// matching [1, H, W, 1] rather than [1, H, W, 3].
 class EmotionModelService {
   EmotionModelService() : _log = const AppLogger('EmotionModelService');
 
@@ -33,7 +25,7 @@ class EmotionModelService {
   Interpreter?    _interpreter;
   List<String>    _labels = [];
 
-  late final Float32List _inputBuffer; // length = flatInputLength, reused each call
+  late final Float32List _inputBuffer; // reused each call, length = flatInputLength
 
   bool         get isReady => _interpreter != null && _labels.isNotEmpty;
   List<String> get labels  => List.unmodifiable(_labels);
@@ -43,9 +35,8 @@ class EmotionModelService {
   Future<Result<void>> load() async {
     try {
       // ── Labels ────────────────────────────────────────────────────────
-      final labelsRaw =
-          await rootBundle.loadString(AppConstants.labelsAssetPath);
-      _labels = labelsRaw
+      final raw = await rootBundle.loadString(AppConstants.labelsAssetPath);
+      _labels   = raw
           .split('\n')
           .map((l) => l.trim())
           .where((l) => l.isNotEmpty)
@@ -64,12 +55,9 @@ class EmotionModelService {
       );
       _interpreter!.allocateTensors();
 
-      _log.d('Model input  shape: '
-          '${_interpreter!.getInputTensor(0).shape}');
-      _log.d('Model output shape: '
-          '${_interpreter!.getOutputTensor(0).shape}');
+      _log.d('Model input  shape: ${_interpreter!.getInputTensor(0).shape}');
+      _log.d('Model output shape: ${_interpreter!.getOutputTensor(0).shape}');
 
-      // ── Pre-allocate reusable input buffer ────────────────────────────
       _inputBuffer = Float32List(ModelConfig.flatInputLength);
 
       return const Ok(null);
@@ -81,51 +69,41 @@ class EmotionModelService {
 
   // ── Inference ───────────────────────────────────────────────────────────
 
-  /// Run inference on [inputData], a flat Float32List of length
-  /// [ModelConfig.flatInputLength] representing [1 × H × W × C] RGB pixels
-  /// normalised to [0.0, 1.0].
+  /// [inputData] — flat Float32List of length [ModelConfig.flatInputLength].
   ///
-  /// Returns a List<double> probability vector of length [numClasses].
+  /// For this model: 128 × 128 × 1 = 16 384 floats, grayscale [0.0, 1.0].
   Result<List<double>> classify(Float32List inputData) {
     if (_interpreter == null) return const Err('Model not loaded');
 
     try {
-      // Copy new pixel data into the pre-allocated buffer.
       _inputBuffer.setAll(0, inputData);
 
-      // ── Build nested input tensor ───────────────────────────────────
-      // tflite_flutter's run() expects a nested List<dynamic> that mirrors
-      // the tensor shape [1, H, W, C]. We construct it from _inputBuffer.
-      //
-      // We do NOT use .reshape() — it changed between tflite_flutter
-      // versions and was the root cause of the build failure in 0.10.4.
-      final int S = ModelConfig.inputSize;
-      final int C = ModelConfig.inputChannels;
+      // Build nested input tensor: shape [1, H, W, C].
+      // For grayscale (C=1) the innermost list has exactly 1 element.
+      final int S = ModelConfig.inputSize;    // 128
+      final int C = ModelConfig.inputChannels; // 1
 
-      // Build [H][W][C] slice first, then wrap in the batch dimension.
-      final List<List<List<double>>> hwc = List.generate(
-        S,
-        (r) => List.generate(
-          S,
-          (c) => List.generate(
-            C,
-            (ch) => _inputBuffer[r * S * C + c * C + ch],
+      final List<List<List<List<double>>>> hwc = List.generate(
+        1,   // batch dimension
+        (_) => List.generate(
+          S, // height
+          (r) => List.generate(
+            S, // width
+            (c) => List.generate(
+              C, // channels (1 for grayscale)
+              (ch) => _inputBuffer[r * S * C + c * C + ch],
+            ),
           ),
         ),
       );
-      final input = [hwc]; // shape: [1, H, W, C]
 
-      // ── Build output buffer ─────────────────────────────────────────
-      // A simple List<double> wrapped in the batch dimension [1, N].
+      // Output: shape [1, numClasses]
       final outputList = List<double>.filled(ModelConfig.numClasses, 0.0);
-      final output     = [outputList]; // shape: [1, N]
+      final output     = [outputList];
 
-      _interpreter!.run(input, output);
+      _interpreter!.run(hwc, output);
 
-      // outputList is mutated in-place by run().
       List<double> probs = outputList;
-
-      // If the model outputs raw logits (no softmax layer), convert now.
       if (!ModelConfig.outputIsProbability) {
         probs = MathUtils.softmax(probs);
       }

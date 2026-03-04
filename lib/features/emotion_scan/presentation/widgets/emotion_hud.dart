@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../domain/emotion.dart';
 import '../../domain/emotion_prediction.dart';
 
-/// Bottom-of-preview HUD: current emotion, confidence, and mini probability bars.
 class EmotionHud extends StatelessWidget {
   const EmotionHud({
     super.key,
@@ -29,9 +28,9 @@ class EmotionHud extends StatelessWidget {
     );
   }
 
-  Widget _noFace() => Row(
+  Widget _noFace() => const Row(
         mainAxisAlignment: MainAxisAlignment.center,
-        children: const [
+        children: [
           Icon(Icons.face, color: Colors.white38, size: 18),
           SizedBox(width: 8),
           Text('No face detected',
@@ -57,8 +56,8 @@ class EmotionHud extends StatelessWidget {
               Text(
                 '${(p.confidence * 100).toStringAsFixed(1)}%',
                 style: TextStyle(
-                  fontSize: 18,
-                  color:    _color(p.emotion),
+                  fontSize:   18,
+                  color:      _color(p.emotion),
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -70,12 +69,13 @@ class EmotionHud extends StatelessWidget {
         ],
       );
 
+  // Updated to include Fear (purple) and Surprise (teal).
   Color _color(Emotion e) => switch (e) {
-        Emotion.happy     => Colors.amber,
-        Emotion.sad       => Colors.blueAccent,
-        Emotion.angry     => Colors.redAccent,
-        Emotion.surprised => Colors.purpleAccent,
-        Emotion.neutral   => Colors.white70,
+        Emotion.happy    => Colors.amber,
+        Emotion.sad      => Colors.blueAccent,
+        Emotion.angry    => Colors.redAccent,
+        Emotion.fear     => Colors.deepPurpleAccent,
+        Emotion.surprise => Colors.tealAccent,
       };
 }
 
@@ -106,10 +106,7 @@ class _ProbBars extends StatelessWidget {
             width: 68,
             child: Text(
               label,
-              style: const TextStyle(
-                color:    Colors.white70,
-                fontSize: 11,
-              ),
+              style: const TextStyle(color: Colors.white70, fontSize: 11),
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -117,10 +114,10 @@ class _ProbBars extends StatelessWidget {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(3),
               child: LinearProgressIndicator(
-                value:          prob.clamp(0.0, 1.0),
-                minHeight:      6,
-                backgroundColor: Colors.white12,
-                valueColor:      const AlwaysStoppedAnimation(Colors.cyanAccent),
+                value:            prob.clamp(0.0, 1.0),
+                minHeight:        6,
+                backgroundColor:  Colors.white12,
+                valueColor: const AlwaysStoppedAnimation(Colors.cyanAccent),
               ),
             ),
           ),
