@@ -29,9 +29,9 @@ class AppConstants {
   //
   // To switch to a different model, update these four constants; the rest
   // of the pipeline reads them automatically.
-  static const int modelInputSize = 128;   // height == width
+static const int modelInputSize = 48;  // was 128   // height == width
   static const int inputChannels  = 1;     // 1 = grayscale, 3 = RGB
-  static const int numClasses     = 5;     // must match labels.txt line count
+  static const int numClasses     = 8;     // must match labels.txt line count
 
   // ── Pipeline throttle ─────────────────────────────────────────────────
   /// Maximum inferences per second fed into the ML pipeline.

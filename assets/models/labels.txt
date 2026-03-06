@@ -1,5 +1,8 @@
-angry
-fear
-happy
-sad
+neutral
+happiness
 surprise
+sadness
+anger
+disgust
+fear
+contempt

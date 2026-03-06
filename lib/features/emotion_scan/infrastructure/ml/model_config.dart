@@ -29,7 +29,7 @@ class ModelConfig {
   static const int  inputSize           = AppConstants.modelInputSize; // 128
   static const int  numClasses          = AppConstants.numClasses;     // 5
   static const int  inputChannels       = AppConstants.inputChannels;  // 1
-  static const bool outputIsProbability = true;
+  static const bool outputIsProbability = false;
 
   /// Flat input buffer length: 1 × H × W × C
   static const int flatInputLength =

@@ -69,13 +69,15 @@ class EmotionHud extends StatelessWidget {
         ],
       );
 
-  // Updated to include Fear (purple) and Surprise (teal).
   Color _color(Emotion e) => switch (e) {
+        Emotion.neutral  => Colors.white70,
         Emotion.happy    => Colors.amber,
+        Emotion.surprise => Colors.tealAccent,
         Emotion.sad      => Colors.blueAccent,
         Emotion.angry    => Colors.redAccent,
+        Emotion.disgust  => Colors.green,
         Emotion.fear     => Colors.deepPurpleAccent,
-        Emotion.surprise => Colors.tealAccent,
+        Emotion.contempt => Colors.orangeAccent,
       };
 }
 

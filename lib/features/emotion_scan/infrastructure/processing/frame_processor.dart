@@ -2,19 +2,23 @@
 //
 // KEY FIX in this revision
 // ────────────────────────
-// The "Image buffer dropped by GC" logcat warning occurs because a
-// CameraImage is backed by native Android ImageReader buffers. Once a frame
-// arrives in the stream callback, Android's ImageReader holds it open until
-// the Dart GC finalises the CameraImage wrapper — which can be 100s of ms
-// later. Meanwhile the ImageReader pool fills up and drops new frames.
+// ML Kit returns face bounding boxes in the ROTATED (display-upright)
+// coordinate space — NOT in the raw sensor frame space. For this device
+// (sensorOrientation=270°, raw frame 720×480 landscape):
 //
-// Fix: extract every byte array we need from the CameraImage IMMEDIATELY
-// at the START of the pipeline (before any awaits). We copy the raw bytes
-// into plain Dart Uint8Lists, which lets the native buffer be reclaimed as
-// soon as the CameraImage goes out of scope — without waiting for GC.
+//   ML Kit output space : portrait 480×720  (x∈[0,480), y∈[0,720))
+//   Raw frame space     : landscape 720×480 (x∈[0,720), y∈[0,480))
 //
-// This is exactly what the "copy early, release early" pattern means in
-// camera streaming contexts.
+// Before this fix, FaceCropper received display coordinates and used them
+// directly to index into the raw RGB buffer, extracting the completely wrong
+// region (background / partial frame instead of the face). The model then
+// received garbage pixels, produced near-zero logits for all classes, and
+// EMA smoothing drove all probabilities toward 0% within 1–2 seconds.
+//
+// Fix: call face.toRawSensorCoords() immediately after detection to convert
+// the bounding box back to raw sensor pixel coordinates BEFORE passing it
+// to FaceCropper. The FaceBoxPainter still receives the original display-
+// space result (its own coordinate transform handles the rotation).
 
 import 'dart:typed_data';
 import '../../../../core/logger.dart';
@@ -31,7 +35,6 @@ import '../ml/emotion_model_service.dart';
 import 'image_converter.dart';
 import 'face_cropper.dart';
 
-/// Result bundle from a single frame processing cycle.
 class FrameProcessorResult {
   const FrameProcessorResult({
     required this.faceResult,
@@ -41,6 +44,7 @@ class FrameProcessorResult {
     required this.wasThrottled,
   });
 
+  /// The face result in DISPLAY coordinate space — used by the overlay painter.
   final FaceDetectionResult? faceResult;
   final List<double>         probabilities;
   final double               faceDetectionMs;
@@ -91,16 +95,8 @@ class FrameProcessor {
   Future<FrameProcessorResult> _runPipeline(
       CameraFrame frame, bool smoothingEnabled) async {
 
-    // ── CRITICAL: copy all bytes out of the CameraImage BEFORE any await ──
-    //
-    // CameraImage.planes[i].bytes are views into native ImageReader buffers.
-    // If we pass the CameraFrame across an await boundary, the Dart GC has
-    // no way to know the native buffer is still needed, and Android may
-    // reclaim it (causing the "Image buffer dropped" logcat message and
-    // potential data corruption).
-    //
-    // By copying into plain Dart Uint8Lists here (synchronously, before any
-    // await), the native buffer can be freed as soon as this scope exits.
+    // Copy raw bytes synchronously before any await so native ImageReader
+    // buffers are freed immediately (prevents "Image buffer dropped by GC").
     final CameraFrameBytes frameBytes = CameraFrameBytes.copyFrom(frame);
 
     // ── Stage 1: Face detection ──────────────────────────────────────────
@@ -119,9 +115,11 @@ class FrameProcessor {
       );
     }
 
-    final FaceDetectionResult? face = fdResult.unwrap;
+    // displayFace: bounding box in ML Kit's output (rotated display) space.
+    // Passed to the overlay painter which handles the rotation transform itself.
+    final FaceDetectionResult? displayFace = fdResult.unwrap;
 
-    if (face == null) {
+    if (displayFace == null) {
       _smoother.reset();
       return FrameProcessorResult(
         faceResult:       null,
@@ -132,7 +130,27 @@ class FrameProcessor {
       );
     }
 
-    // ── Stage 2: Image conversion (bytes already copied — safe) ──────────
+    // ── Stage 2: Convert display-space box → raw sensor-space box ────────
+    //
+    // CRITICAL: FaceCropper indexes into the raw YUV→RGB buffer which is
+    // in the unrotated sensor frame coordinate space. ML Kit returns the
+    // bounding box in the rotated display space. We must invert the rotation
+    // before cropping or we extract the wrong region entirely.
+    //
+    // We keep [displayFace] for the overlay painter (which has its own
+    // rotation-aware transform) and derive [rawFace] for the cropper.
+    final FaceDetectionResult rawFace = FaceDetectionResult(
+      boundingBox:       displayFace.toRawSensorCoords(),
+      imageWidth:        displayFace.imageWidth,
+      imageHeight:       displayFace.imageHeight,
+      sensorOrientation: displayFace.sensorOrientation,
+      isFrontCamera:     displayFace.isFrontCamera,
+    );
+
+    _log.d('display box: ${displayFace.boundingBox} '
+            '→ raw box: ${rawFace.boundingBox}');
+
+    // ── Stage 3: Image conversion ────────────────────────────────────────
     final clsTimer = Timing();
     late Uint8List rgbBytes;
     try {
@@ -140,7 +158,7 @@ class FrameProcessor {
     } catch (e) {
       _log.w('Image conversion failed: $e');
       return FrameProcessorResult(
-        faceResult:       face,
+        faceResult:       displayFace,
         probabilities:    const [],
         faceDetectionMs:  faceMs,
         classificationMs: 0,
@@ -148,22 +166,22 @@ class FrameProcessor {
       );
     }
 
-    // ── Stage 3: Crop + resize + normalise ──────────────────────────────
+    // ── Stage 4: Crop using RAW coords, resize, normalise ─────────────────
     final Float32List tensor = FaceCropper.cropAndResize(
       rgbBytes,
-      frameBytes.width,
-      frameBytes.height,
-      face,
+      frameBytes.width,   // raw width  = 720
+      frameBytes.height,  // raw height = 480
+      rawFace,            // box in raw sensor coordinates ← THE FIX
     );
 
-    // ── Stage 4: TFLite inference ────────────────────────────────────────
+    // ── Stage 5: TFLite inference ────────────────────────────────────────
     final inferResult = _modelService.classify(tensor);
     final clsMs       = clsTimer.stop();
 
     if (inferResult.isErr) {
       _log.w('Inference failed: ${inferResult.errMessage}');
       return FrameProcessorResult(
-        faceResult:       face,
+        faceResult:       displayFace,
         probabilities:    const [],
         faceDetectionMs:  faceMs,
         classificationMs: clsMs,
@@ -172,14 +190,15 @@ class FrameProcessor {
     }
 
     final List<double> rawProbs = inferResult.unwrap;
+    _log.d('raw probs: ${rawProbs.map((p) => p.toStringAsFixed(2)).join(', ')}');
 
-    // ── Stage 5: EMA smoothing ────────────────────────────────────────────
+    // ── Stage 6: EMA smoothing ────────────────────────────────────────────
     final List<double> smoothed = smoothingEnabled
         ? _smoother.update(rawProbs)
         : List<double>.unmodifiable(rawProbs);
 
     return FrameProcessorResult(
-      faceResult:       face,
+      faceResult:       displayFace, // painter uses display-space box
       probabilities:    smoothed,
       faceDetectionMs:  faceMs,
       classificationMs: clsMs,

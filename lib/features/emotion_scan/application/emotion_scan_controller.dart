@@ -177,12 +177,15 @@ class EmotionScanController extends ChangeNotifier {
   // Must match assets/models/labels.txt:
   //   0 = angry  1 = fear  2 = happy  3 = sad  4 = surprise
   Emotion _labelToEmotion(String label) => switch (label.toLowerCase().trim()) {
-    'angry'                      => Emotion.angry,
-    'fear'                       => Emotion.fear,
-    'happy'                      => Emotion.happy,
-    'sad'                        => Emotion.sad,
+    'neutral'                    => Emotion.neutral,
+    'happiness' || 'happy'       => Emotion.happy,
     'surprise' || 'surprised'    => Emotion.surprise,
-    _                            => Emotion.happy,
+    'sadness'  || 'sad'          => Emotion.sad,
+    'anger'    || 'angry'        => Emotion.angry,
+    'disgust'                    => Emotion.disgust,
+    'fear'                       => Emotion.fear,
+    'contempt'                   => Emotion.contempt,
+    _                            => Emotion.neutral,
   };
 
   void _emit(EmotionScanState next) {
