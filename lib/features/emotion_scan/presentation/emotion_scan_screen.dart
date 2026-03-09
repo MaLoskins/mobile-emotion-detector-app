@@ -94,8 +94,15 @@ class _EmotionScanScreenState extends State<EmotionScanScreen>
 
         // ── Fixed camera card ─────────────────────────────────────────────
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
           child: _CameraCard(controller: camCtrl, state: state),
+        ),
+
+        // ── Divider between fixed camera and scrollable area ─────────────
+        Container(
+          height: 0.5,
+          margin: const EdgeInsets.symmetric(horizontal: 20),
+          color: AppTheme.border,
         ),
 
         // ── Scrollable content below camera ───────────────────────────────
