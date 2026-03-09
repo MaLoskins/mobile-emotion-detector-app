@@ -16,13 +16,13 @@ enum Emotion {
   contempt;
 
   String get displayName => switch (this) {
-        Emotion.neutral  => 'Neutral 😐',
-        Emotion.happy    => 'Happy 😄',
-        Emotion.surprise => 'Surprised 😮',
-        Emotion.sad      => 'Sad 😢',
-        Emotion.angry    => 'Angry 😠',
-        Emotion.disgust  => 'Disgusted 🤢',
-        Emotion.fear     => 'Fear 😨',
-        Emotion.contempt => 'Contempt 😒',
+        Emotion.neutral  => 'Neutral',
+        Emotion.happy    => 'Happy',
+        Emotion.surprise => 'Surprised',
+        Emotion.sad      => 'Sad',
+        Emotion.angry    => 'Angry',
+        Emotion.disgust  => 'Disgusted',
+        Emotion.fear     => 'Fear',
+        Emotion.contempt => 'Contempt',
       };
 }

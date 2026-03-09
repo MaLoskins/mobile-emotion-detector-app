@@ -1,21 +1,6 @@
 // File: lib/features/emotion_scan/presentation/emotion_scan_screen.dart
-//
-// FIX: pipeline restart loop
-// ──────────────────────────
-// The original code called _ctrl.stop() on BOTH AppLifecycleState.inactive
-// AND AppLifecycleState.paused. On Android, `inactive` is fired very
-// frequently — any time system UI appears (status bar, nav bar, permission
-// dialogs, notification shade). This caused the camera stream to tear down
-// and restart dozens of times per session, producing the repeated:
-//   "Image stream stopped → Pipeline stopped → Image stream started → Pipeline started"
-// log pattern and all the associated "EglImage dataspace changed" / 
-// "Surface.release" / "CameraDeviceImpl.waitUntilIdle()" warnings.
-//
-// Fix: only stop on `paused` (app is actually backgrounded). Record whether
-// the pipeline was running before pausing so we can correctly restore it
-// on `resumed` without force-starting when the user had manually stopped.
-
 import 'package:flutter/material.dart';
+import '../../../core/theme.dart';
 import '../application/emotion_scan_controller.dart';
 import '../application/emotion_scan_state.dart';
 import 'widgets/camera_preview_view.dart';
@@ -33,9 +18,6 @@ class EmotionScanScreen extends StatefulWidget {
 class _EmotionScanScreenState extends State<EmotionScanScreen>
     with WidgetsBindingObserver {
   late final EmotionScanController _ctrl;
-
-  /// True if the pipeline was running when the app was paused.
-  /// Used to restore the correct running state on resume.
   bool _wasRunningBeforePause = false;
 
   @override
@@ -50,30 +32,18 @@ class _EmotionScanScreenState extends State<EmotionScanScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState lifecycle) {
     switch (lifecycle) {
-      // `inactive` fires whenever system UI overlaps (status bar, nav bar,
-      // permission dialogs). DO NOT stop the pipeline here — it would cause
-      // continuous stop/start churn during normal use.
       case AppLifecycleState.inactive:
         break;
-
-      // `paused` means the app is actually backgrounded (home button,
-      // task switcher, incoming call taking over the screen).
-      // Stop the pipeline to release camera resources.
       case AppLifecycleState.paused:
         _wasRunningBeforePause = _ctrl.state.isRunning;
         _ctrl.stop();
         break;
-
-      // `resumed` fires when the app comes back to the foreground.
-      // Only restart if the pipeline was running before we paused it.
       case AppLifecycleState.resumed:
         if (_wasRunningBeforePause && _ctrl.state.isCameraReady) {
           _ctrl.start();
         }
         _wasRunningBeforePause = false;
         break;
-
-      // `detached` — app process is about to die; nothing to do.
       case AppLifecycleState.detached:
       case AppLifecycleState.hidden:
         break;
@@ -92,14 +62,12 @@ class _EmotionScanScreenState extends State<EmotionScanScreen>
     super.dispose();
   }
 
-  // ── Build ─────────────────────────────────────────────────────────────────
-
   @override
   Widget build(BuildContext context) {
     final state = _ctrl.state;
     return Scaffold(
-      backgroundColor: Colors.black,
-      body: _body(state),
+      backgroundColor: AppTheme.bg,
+      body: SafeArea(child: _body(state)),
     );
   }
 
@@ -110,8 +78,8 @@ class _EmotionScanScreenState extends State<EmotionScanScreen>
     if (!state.isReady) {
       return _LoadingView(
         message: !state.isModelReady
-            ? 'Loading emotion model…'
-            : 'Initialising camera…',
+            ? 'Loading model'
+            : 'Initialising camera',
       );
     }
     final camCtrl = _ctrl.cameraController;
@@ -121,43 +89,169 @@ class _EmotionScanScreenState extends State<EmotionScanScreen>
 
     return Column(
       children: [
+        // ── Fixed header ──────────────────────────────────────────────────
+        _Header(state: state),
+
+        // ── Fixed camera card ─────────────────────────────────────────────
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+          child: _CameraCard(controller: camCtrl, state: state),
+        ),
+
+        // ── Scrollable content below camera ───────────────────────────────
         Expanded(
-          child: Stack(
-            children: [
-              CameraPreviewView(controller: camCtrl, state: state),
-              Positioned(
-                left: 12, right: 12, bottom: 12,
-                child: EmotionHud(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+            child: Column(
+              children: [
+                EmotionHud(
                   prediction: state.prediction,
-                  hasFace:    state.faceResult != null,
+                  hasFace: state.faceResult != null,
                 ),
-              ),
-              if (state.showDebugPanel)
-                Positioned(
-                  top: 48, right: 12,
-                  child: DebugPanel(state: state),
-                ),
-              Positioned(
-                top: 48, left: 12,
-                child: _StatusBadge(state: state),
-              ),
-            ],
+
+                if (state.showDebugPanel) ...[
+                  const SizedBox(height: 12),
+                  DebugPanel(state: state),
+                ],
+
+                const SizedBox(height: 16),
+                _FutureModuleSlot(),
+              ],
+            ),
           ),
         ),
+
+        // ── Fixed bottom controls ─────────────────────────────────────────
         ControlsBar(
-          state:             state,
-          onStartStop:       () =>
+          state: state,
+          onStartStop: () =>
               state.isRunning ? _ctrl.stop() : _ctrl.start(),
           onToggleSmoothing: _ctrl.toggleSmoothing,
-          onToggleDebug:     _ctrl.toggleDebugPanel,
-          onAlphaChanged:    _ctrl.setSmoothingAlpha,
+          onToggleDebug: _ctrl.toggleDebugPanel,
+          onAlphaChanged: _ctrl.setSmoothingAlpha,
         ),
       ],
     );
   }
 }
 
-// ── Supporting widgets ─────────────────────────────────────────────────────
+// ── Header ─────────────────────────────────────────────────────────────────
+
+class _Header extends StatelessWidget {
+  const _Header({required this.state});
+  final EmotionScanState state;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+      child: Row(
+        children: [
+          const Text(
+            'Emotion Scanner',
+            style: TextStyle(
+              color: AppTheme.textPrimary,
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(width: 10),
+          _StatusDot(isRunning: state.isRunning),
+          const Spacer(),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatusDot extends StatelessWidget {
+  const _StatusDot({required this.isRunning});
+  final bool isRunning;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: isRunning ? AppTheme.live : AppTheme.stopped,
+          ),
+        ),
+        const SizedBox(width: 5),
+        Text(
+          isRunning ? 'Live' : 'Idle',
+          style: TextStyle(
+            color: isRunning ? AppTheme.live : AppTheme.stopped,
+            fontSize: 11,
+            fontWeight: FontWeight.w500,
+            letterSpacing: 0.5,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ── Camera card ────────────────────────────────────────────────────────────
+
+class _CameraCard extends StatelessWidget {
+  const _CameraCard({required this.controller, required this.state});
+  final dynamic controller;
+  final EmotionScanState state;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: AppTheme.card(radius: 20),
+      clipBehavior: Clip.antiAlias,
+      child: AspectRatio(
+        aspectRatio: 4 / 3,
+        child: CameraPreviewView(controller: controller, state: state),
+      ),
+    );
+  }
+}
+
+// ── Future module placeholder ──────────────────────────────────────────────
+
+class _FutureModuleSlot extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 20),
+      decoration: BoxDecoration(
+        color: AppTheme.surface.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: AppTheme.border.withValues(alpha: 0.3),
+          width: 0.5,
+        ),
+      ),
+      child: const Column(
+        children: [
+          Icon(Icons.add_rounded, color: AppTheme.textMuted, size: 22),
+          SizedBox(height: 6),
+          Text(
+            'More features coming soon',
+            style: TextStyle(
+              color: AppTheme.textMuted,
+              fontSize: 12,
+              letterSpacing: 0.3,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Loading / Error views ──────────────────────────────────────────────────
 
 class _LoadingView extends StatelessWidget {
   const _LoadingView({required this.message});
@@ -168,10 +262,18 @@ class _LoadingView extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const CircularProgressIndicator(color: Colors.cyanAccent),
+            const SizedBox(
+              width: 28,
+              height: 28,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: AppTheme.accent,
+              ),
+            ),
             const SizedBox(height: 16),
             Text(message,
-                style: const TextStyle(color: Colors.white60, fontSize: 14)),
+                style: const TextStyle(
+                    color: AppTheme.textSecondary, fontSize: 13)),
           ],
         ),
       );
@@ -189,47 +291,14 @@ class _ErrorView extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Icon(Icons.error_outline,
-                  color: Colors.redAccent, size: 52),
+                  color: AppTheme.live, size: 36),
               const SizedBox(height: 14),
               Text(message,
-                  style:
-                      const TextStyle(color: Colors.white60, fontSize: 14),
+                  style: const TextStyle(
+                      color: AppTheme.textSecondary, fontSize: 13),
                   textAlign: TextAlign.center),
-              const SizedBox(height: 8),
-              const Text(
-                'Check camera permissions and model file placement.',
-                style:
-                    TextStyle(color: Colors.white38, fontSize: 12),
-                textAlign: TextAlign.center,
-              ),
             ],
           ),
         ),
       );
-}
-
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.state});
-  final EmotionScanState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final (label, color) = state.isRunning
-        ? ('● LIVE', Colors.redAccent)
-        : ('■ STOPPED', Colors.white38);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color:        Colors.black54,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(label,
-          style: TextStyle(
-            color:       color,
-            fontSize:    11,
-            fontWeight:  FontWeight.bold,
-            letterSpacing: 1,
-          )),
-    );
-  }
 }

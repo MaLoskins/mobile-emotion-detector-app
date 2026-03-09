@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import '../../../../core/constants.dart';
 import '../../../../core/logger.dart';
 import '../../../../core/utils/ema_smoother.dart';
-import '../domain/emotion.dart';
 import '../domain/emotion_prediction.dart';
 import '../infrastructure/camera/camera_service.dart';
 import '../infrastructure/camera/camera_frame.dart';
@@ -43,8 +42,9 @@ class EmotionScanController extends ChangeNotifier {
   int      _inferCount     = 0;
   DateTime _fpsWindowStart = DateTime.now();
 
-  Emotion? _displayedEmotion;
-  DateTime _lastEmotionSwitch = DateTime.now();
+  /// Label string of the currently displayed emotion (hold-time gated).
+  String? _displayedLabel;
+  DateTime _lastLabelSwitch = DateTime.now();
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
@@ -133,23 +133,28 @@ class EmotionScanController extends ChangeNotifier {
       if (probs[i] > probs[topIdx]) topIdx = i;
     }
 
-    final topEmotion = _labelToEmotion(labels[topIdx]);
+    final topLabel  = labels[topIdx];
     final confidence = probs[topIdx];
 
-    final now     = DateTime.now();
+    // Hold-time gating: prevent rapid label flickering.
+    final now = DateTime.now();
     final canSwitch =
-        now.difference(_lastEmotionSwitch).inMilliseconds >= AppConstants.emotionHoldMs;
+        now.difference(_lastLabelSwitch).inMilliseconds >= AppConstants.emotionHoldMs;
 
-    if (_displayedEmotion == null) {
-      _displayedEmotion = topEmotion;
-    } else if (topEmotion != _displayedEmotion && canSwitch) {
-      _displayedEmotion  = topEmotion;
-      _lastEmotionSwitch = now;
+    if (_displayedLabel == null) {
+      _displayedLabel = topLabel;
+    } else if (topLabel != _displayedLabel && canSwitch) {
+      _displayedLabel  = topLabel;
+      _lastLabelSwitch = now;
     }
+
+    // Find the displayed label's index for color mapping.
+    final displayIdx = labels.indexOf(_displayedLabel!);
 
     _emit(_state.copyWith(
       prediction: EmotionPrediction(
-        emotion:       _displayedEmotion!,
+        topLabel:      _displayedLabel!,
+        topIndex:      displayIdx >= 0 ? displayIdx : topIdx,
         confidence:    confidence,
         probabilities: probs,
         labels:        labels,
@@ -172,21 +177,6 @@ class EmotionScanController extends ChangeNotifier {
       _emit(_state.copyWith(inferenceFps: fps));
     }
   }
-
-  // ── Label → Emotion mapping ───────────────────────────────────────────────
-  // Must match assets/models/labels.txt:
-  //   0 = angry  1 = fear  2 = happy  3 = sad  4 = surprise
-  Emotion _labelToEmotion(String label) => switch (label.toLowerCase().trim()) {
-    'neutral'                    => Emotion.neutral,
-    'happiness' || 'happy'       => Emotion.happy,
-    'surprise' || 'surprised'    => Emotion.surprise,
-    'sadness'  || 'sad'          => Emotion.sad,
-    'anger'    || 'angry'        => Emotion.angry,
-    'disgust'                    => Emotion.disgust,
-    'fear'                       => Emotion.fear,
-    'contempt'                   => Emotion.contempt,
-    _                            => Emotion.neutral,
-  };
 
   void _emit(EmotionScanState next) {
     _state = next;

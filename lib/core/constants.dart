@@ -19,13 +19,16 @@ class AppConstants {
   //                GRAYSCALE — single luminance channel, NOT RGB.
   //                Pixels normalised to [0.0, 1.0] (divide uint8 by 255).
   //
-  // Output tensor: [1, 5]  float32  (post-softmax probabilities)
+  // Output tensor: [1, 8]  float32  (post-softmax probabilities)
   //                Index → label (must match assets/models/labels.txt):
-  //                  0 = angry
-  //                  1 = fear
-  //                  2 = happy
-  //                  3 = sad
-  //                  4 = surprise
+  //                  0 = neutral
+  //                  1 = happiness
+  //                  2 = surprise
+  //                  3 = sadness
+  //                  4 = anger
+  //                  5 = disgust
+  //                  6 = fear
+  //                  7 = contempt
   //
   // To switch to a different model, update these four constants; the rest
   // of the pipeline reads them automatically.
