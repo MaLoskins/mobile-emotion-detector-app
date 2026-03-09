@@ -1,13 +1,8 @@
 // File: lib/core/result.dart
 //
-// FIX: The original used an `extension ResultX<T> on Result<T>` for
-// isOk/isErr/unwrap/errMessage. Dart's extension resolution can silently
-// fail to find the extension when the concrete type argument is `void`
-// (as in Result<void>) — which is exactly how CameraService and
-// EmotionModelService return their results.
-//
-// Moving the getters into the sealed class hierarchy as abstract members
-// makes them unconditionally available on every Result<T>, regardless of T.
+// Lightweight Result type for fallible operations. Accessors (isOk, isErr,
+// unwrap, errMessage) are abstract members on the sealed class — not
+// extensions — so they work for all type arguments including Result<void>.
 
 sealed class Result<T> {
   const Result();

@@ -1,19 +1,9 @@
 // File: lib/features/emotion_scan/presentation/widgets/camera_preview_view.dart
 //
-// REVISED for Samsung S25 Ultra (SM-S938B): sensor=270°, preview=720×480
-//
-// The camera plugin always reports previewSize in the *sensor's natural
-// (landscape) orientation* — even when the device and preview are portrait.
-// So previewSize = Size(720, 480) means:
-//   • sensor landscape width  = 720  → becomes the portrait display HEIGHT
-//   • sensor landscape height = 480  → becomes the portrait display WIDTH
-//
-// To get the correct portrait aspect ratio for the FittedBox we swap:
-//   logical portrait width  = previewSize.height = 480
-//   logical portrait height = previewSize.width  = 720
-//
-// This matches the CameraPreview widget's own sizing convention and
-// ensures the CustomPaint overlay covers exactly the same pixel area.
+// The camera plugin reports previewSize in the sensor's natural (landscape)
+// orientation regardless of display orientation. For portrait display we
+// swap width/height so the FittedBox aspect ratio matches the actual
+// on-screen preview and the CustomPaint overlay aligns pixel-for-pixel.
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';

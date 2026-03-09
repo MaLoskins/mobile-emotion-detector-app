@@ -1,11 +1,7 @@
 // File: lib/features/emotion_scan/infrastructure/vision/face_detector_service.dart
 //
-// CHANGES in this revision
-// ────────────────────────
-// • Now accepts CameraFrameBytes (pre-copied) instead of CameraFrame, so no
-//   native buffer is held open across the async processImage() call.
-// • NV21 conversion logic kept identical (still the correct fix for the
-//   InputImageConverterError); just operates on PlaneBytes instead of Plane.
+// Accepts CameraFrameBytes (pre-copied Dart-heap data) so no native
+// ImageReader buffer is held open across the async processImage() call.
 
 import 'dart:typed_data';
 import 'dart:ui';

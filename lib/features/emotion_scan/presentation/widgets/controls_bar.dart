@@ -104,8 +104,8 @@ class _PrimaryButton extends StatelessWidget {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: isRunning
-              ? AppTheme.live.withOpacity(0.15)
-              : AppTheme.accent.withOpacity(0.12),
+              ? AppTheme.live.withValues(alpha:0.15)
+              : AppTheme.accent.withValues(alpha:0.12),
           border: Border.all(
             color: isRunning ? AppTheme.live : AppTheme.accent,
             width: 1.5,
@@ -146,7 +146,7 @@ class _ControlButton extends StatelessWidget {
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: isActive
-                ? AppTheme.accent.withOpacity(0.1)
+                ? AppTheme.accent.withValues(alpha:0.1)
                 : Colors.transparent,
           ),
           child: Icon(

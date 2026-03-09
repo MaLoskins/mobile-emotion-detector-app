@@ -1,31 +1,20 @@
 // File: lib/features/emotion_scan/infrastructure/processing/face_cropper.dart
 //
-// FIX: rotate cropped face patch to upright before inference
-// ──────────────────────────────────────────────────────────
-// The raw camera frame arriving from the sensor is in landscape orientation
-// (720×480 for this device). The sensor is mounted rotated 270° CW relative
-// to the display. This means that in the raw frame, the face is lying on its
-// side (rotated 270° CW from upright, i.e. rotated 90° CCW from upright).
+// Crops a face region from the raw sensor RGB buffer, bilinear-resizes to
+// the model input size, rotates to upright orientation, optionally mirrors
+// for front camera, and converts to a normalised Float32List tensor.
 //
-// We crop from the raw frame using raw-sensor bounding box coordinates
-// (correct, as established in previous fixes). But the resulting 128×128
-// patch contains a sideways face. The emotion model was trained on upright
-// FER2013 images. Feeding it a sideways face produces a stable, wrong
-// distribution regardless of actual expression.
-//
-// Fix: after bilinear resize to [inputSize × inputSize], rotate the patch
-// to compensate for the sensor orientation before writing to the float tensor.
+// The raw sensor frame is landscape-oriented. The cropped patch must be
+// rotated to compensate for sensor orientation so the model receives an
+// upright face (required by FER-trained models).
 //
 // Rotation applied per sensorOrientation:
-//   270° sensor → rotate patch 90° CCW  (= 270° CW)
-//    90° sensor → rotate patch 90° CW   (= 270° CCW)
-//   180° sensor → rotate patch 180°
-//     0° sensor → no rotation
+//   270° → 3 quarter-turns CW (= 90° CCW)
+//    90° → 1 quarter-turn CW
+//   180° → 2 quarter-turns CW
+//     0° → no rotation
 //
-// Front-camera mirror: after rotation, mirror horizontally.
-// (The model is trained on de-mirrored FER2013 data, but face expressions
-//  are largely symmetric so mirroring has negligible effect in practice.
-//  We include it for correctness.)
+// Front-camera patches are mirrored horizontally after rotation.
 
 import 'dart:typed_data';
 import '../../../../core/constants.dart';
@@ -35,7 +24,7 @@ import 'dart:ui' show Rect;
 class FaceCropper {
   const FaceCropper._();
 
-  static final int _S = AppConstants.modelInputSize; // 128
+  static final int _S = AppConstants.modelInputSize;
 
   /// Crop the face region from [rgbBytes] (raw sensor frame, row-major RGB),
   /// resize to [_S × _S], rotate to upright for the model, convert to

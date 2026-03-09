@@ -1,4 +1,5 @@
 // File: lib/features/emotion_scan/presentation/emotion_scan_screen.dart
+import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import '../../../core/theme.dart';
 import '../application/emotion_scan_controller.dart';
@@ -208,7 +209,7 @@ class _StatusDot extends StatelessWidget {
 
 class _CameraCard extends StatelessWidget {
   const _CameraCard({required this.controller, required this.state});
-  final dynamic controller;
+  final CameraController controller;
   final EmotionScanState state;
 
   @override

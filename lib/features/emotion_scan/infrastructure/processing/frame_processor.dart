@@ -1,28 +1,19 @@
 // File: lib/features/emotion_scan/infrastructure/processing/frame_processor.dart
 //
-// KEY FIX in this revision
-// ────────────────────────
-// ML Kit returns face bounding boxes in the ROTATED (display-upright)
-// coordinate space — NOT in the raw sensor frame space. For this device
-// (sensorOrientation=270°, raw frame 720×480 landscape):
+// Orchestrates the per-frame pipeline: face detection → coordinate
+// transform → YUV-to-RGB conversion → face crop → TFLite inference →
+// EMA smoothing.
 //
-//   ML Kit output space : portrait 480×720  (x∈[0,480), y∈[0,720))
-//   Raw frame space     : landscape 720×480 (x∈[0,720), y∈[0,480))
+// Two coordinate spaces are in play:
+//   Display space — ML Kit's output; portrait-oriented, used by the painter.
+//   Raw sensor space — unrotated landscape buffer; used by FaceCropper.
 //
-// Before this fix, FaceCropper received display coordinates and used them
-// directly to index into the raw RGB buffer, extracting the completely wrong
-// region (background / partial frame instead of the face). The model then
-// received garbage pixels, produced near-zero logits for all classes, and
-// EMA smoothing drove all probabilities toward 0% within 1–2 seconds.
-//
-// Fix: call face.toRawSensorCoords() immediately after detection to convert
-// the bounding box back to raw sensor pixel coordinates BEFORE passing it
-// to FaceCropper. The FaceBoxPainter still receives the original display-
-// space result (its own coordinate transform handles the rotation).
+// The bounding box from ML Kit (display space) is converted to raw sensor
+// coordinates via toRawSensorCoords() before cropping so the correct
+// image region is fed to the model.
 
 import 'dart:typed_data';
 import '../../../../core/logger.dart';
-import '../../../../core/result.dart';
 import '../../../../core/utils/ema_smoother.dart';
 import '../../../../core/utils/rate_limiter.dart';
 import '../../../../core/utils/stopwatch_utils.dart';
@@ -132,13 +123,8 @@ class FrameProcessor {
 
     // ── Stage 2: Convert display-space box → raw sensor-space box ────────
     //
-    // CRITICAL: FaceCropper indexes into the raw YUV→RGB buffer which is
-    // in the unrotated sensor frame coordinate space. ML Kit returns the
-    // bounding box in the rotated display space. We must invert the rotation
-    // before cropping or we extract the wrong region entirely.
-    //
-    // We keep [displayFace] for the overlay painter (which has its own
-    // rotation-aware transform) and derive [rawFace] for the cropper.
+    // displayFace is kept for the overlay painter (rotation-aware).
+    // rawFace is derived for FaceCropper which indexes the unrotated buffer.
     final FaceDetectionResult rawFace = FaceDetectionResult(
       boundingBox:       displayFace.toRawSensorCoords(),
       imageWidth:        displayFace.imageWidth,
@@ -171,7 +157,7 @@ class FrameProcessor {
       rgbBytes,
       frameBytes.width,   // raw width  = 720
       frameBytes.height,  // raw height = 480
-      rawFace,            // box in raw sensor coordinates ← THE FIX
+      rawFace,            // box in raw sensor coordinates
     );
 
     // ── Stage 5: TFLite inference ────────────────────────────────────────

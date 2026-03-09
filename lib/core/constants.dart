@@ -2,6 +2,10 @@
 //
 // All tuneable pipeline knobs live here. Change ONE place to update
 // the entire codebase.
+//
+// To switch models, update the four Model I/O constants below and replace
+// the .tflite + labels.txt assets. The rest of the pipeline (cropper,
+// inference service, UI) reads these values automatically.
 
 class AppConstants {
   AppConstants._();
@@ -12,38 +16,25 @@ class AppConstants {
 
   // ── Model I/O ─────────────────────────────────────────────────────────
   //
-  // Model: Dafisns/human-emotion-recognition (MIT licence)
-  //   https://huggingface.co/Dafisns/human-emotion-recognition
+  // Current model: vicksam/fer-model (FER-Plus, MIT licence)
   //
-  // Input tensor:  [1, 128, 128, 1]  float32
-  //                GRAYSCALE — single luminance channel, NOT RGB.
-  //                Pixels normalised to [0.0, 1.0] (divide uint8 by 255).
+  // Input tensor :  [1, 48, 48, 1]  float32  — grayscale, pixels / 255.
+  // Output tensor:  [1, 8]          float32  — raw logits (softmax applied
+  //                 in code). Class labels are loaded from labels.txt at
+  //                 runtime; the pipeline is model-agnostic.
   //
-  // Output tensor: [1, 8]  float32  (post-softmax probabilities)
-  //                Index → label (must match assets/models/labels.txt):
-  //                  0 = neutral
-  //                  1 = happiness
-  //                  2 = surprise
-  //                  3 = sadness
-  //                  4 = anger
-  //                  5 = disgust
-  //                  6 = fear
-  //                  7 = contempt
-  //
-  // To switch to a different model, update these four constants; the rest
-  // of the pipeline reads them automatically.
-static const int modelInputSize = 48;  // was 128   // height == width
-  static const int inputChannels  = 1;     // 1 = grayscale, 3 = RGB
-  static const int numClasses     = 8;     // must match labels.txt line count
+  static const int modelInputSize = 48;   // height == width
+  static const int inputChannels  = 1;    // 1 = grayscale, 3 = RGB
+  static const int numClasses     = 8;    // must match labels.txt line count
 
   // ── Pipeline throttle ─────────────────────────────────────────────────
   /// Maximum inferences per second fed into the ML pipeline.
   static const int maxInferenceFps = 12;
 
   // ── EMA smoothing defaults ────────────────────────────────────────────
-  /// alpha ∈ (0, 1]. 1 = no smoothing; lower = smoother / more latency.
+  /// alpha in (0, 1]. 1 = no smoothing; lower = smoother / more latency.
   static const double defaultEmaAlpha = 0.30;
 
-  /// Minimum time (ms) before the displayed emotion label may change.
+  /// Minimum time (ms) before the displayed label may change.
   static const int emotionHoldMs = 400;
 }
